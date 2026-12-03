@@ -15,7 +15,12 @@ NitroUIDispatcher::NitroUIDispatcher(jsi::Runtime& runtime) : _runtime(&runtime)
 
 void NitroUIDispatcher::runSync(std::function<void()>&& function) {
   if (isOnDispatcher()) {
-    withJSEntry(getRuntime(), std::move(function));
+    if (_runtime == nullptr) {
+      // Its JSI values belong to a runtime that is gone. Destroying them would touch freed memory.
+      new std::function<void()>(std::move(function));
+      throw std::runtime_error("Cannot enter a JS runtime that has been destroyed.");
+    }
+    withJSEntry(*_runtime, std::move(function));
     return;
   }
 

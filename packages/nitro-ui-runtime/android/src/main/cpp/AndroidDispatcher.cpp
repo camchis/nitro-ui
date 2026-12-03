@@ -34,9 +34,14 @@ jsi::Runtime& AndroidDispatcher::getRuntime() {
 
 void AndroidDispatcher::runSync(std::function<void()>&& function) {
   if (isOnDispatcher()) {
+    if (_runtime == nullptr) {
+      // Its JSI values belong to a runtime that is gone. Destroying them would touch freed memory.
+      new std::function<void()>(std::move(function));
+      throw std::runtime_error("Cannot enter a destroyed JS runtime.");
+    }
     if (!_active)
       throw std::runtime_error("The Android host is detached from its runtime.");
-    withJSEntry(getRuntime(), std::move(function));
+    withJSEntry(*_runtime, std::move(function));
     return;
   }
   auto dispatcher = shared_from_this();
