@@ -1,4 +1,4 @@
-import { readFile } from 'node:fs/promises'
+import { readFile, rm } from 'node:fs/promises'
 import { join } from 'node:path'
 import { z } from 'zod'
 import { isMissingFile, writeChanged } from './files'
@@ -16,22 +16,29 @@ const modulePackageSchema = z.object({
 
 const previousMetadataSchema = z.object({ packages: z.record(z.string(), z.string()) })
 
-async function readPreviousPackages(path: string): Promise<Record<string, string> | undefined> {
-  let contents: string
-  try {
-    contents = await readFile(path, 'utf8')
-  } catch (error) {
-    if (isMissingFile(error)) return undefined
-    throw error
-  }
-  const parsed = previousMetadataSchema.safeParse(JSON.parse(contents))
-  return parsed.success ? parsed.data.packages : undefined
-}
-
 function samePackages(previous: Record<string, string>, next: Record<string, string>): boolean {
   const names = Object.keys(next)
   if (Object.keys(previous).length !== names.length) return false
   return names.every((name) => previous[name] === next[name])
+}
+
+/** Whether the runtime build may come from other package directories than these. */
+async function runtimeBuildIsStale(metadataPath: string, packages: Record<string, string>): Promise<boolean> {
+  let contents: string
+  try {
+    contents = await readFile(metadataPath, 'utf8')
+  } catch (error) {
+    if (isMissingFile(error)) return true
+    throw error
+  }
+  let metadata: unknown
+  try {
+    metadata = JSON.parse(contents)
+  } catch {
+    return true
+  }
+  const parsed = previousMetadataSchema.safeParse(metadata)
+  return parsed.success === false || samePackages(parsed.data.packages, packages) === false
 }
 
 function cmakeString(value: string): string {
@@ -41,8 +48,7 @@ function cmakeString(value: string): string {
   return dollars.replaceAll(';', '\\;')
 }
 
-/** Prepares the Android runtime build. Returns whether a framework package moved since the last preparation. */
-export async function prepareAndroid(root: string, frameworkDirectory: string, modules: NativeModule[], layoutProvider: string): Promise<boolean> {
+export async function prepareAndroid(root: string, frameworkDirectory: string, modules: NativeModule[], layoutProvider: string): Promise<void> {
   const { hermescPath, shermesPath } = await import('nitro-hermes')
   const directory = join(root, '.nitro/android')
   const packages: Record<string, string> = {}
@@ -97,8 +103,13 @@ export async function prepareAndroid(root: string, frameworkDirectory: string, m
   }
   const serialized = JSON.stringify(metadata, undefined, 2)
   const metadataPath = join(directory, 'packages.json')
-  const previousPackages = await readPreviousPackages(metadataPath)
-  const packagesMoved = previousPackages !== undefined && samePackages(previousPackages, packages) === false
+  // An SDK upgrade can move every package directory, as Bun's isolated installs do with a versioned folder per
+  // release. Kotlin's incremental build then left classes out of the runtime library, so rebuild it from scratch.
+  // Clear the build before recording the new directories, so an interrupted run still clears it on the next one.
+  if (await runtimeBuildIsStale(metadataPath, packages)) {
+    await rm(join(directory, 'runtime-build'), { recursive: true, force: true })
+    await rm(join(directory, 'cxx'), { recursive: true, force: true })
+  }
   await writeChanged(metadataPath, `${serialized}\n`)
   const runtime = packageDirectory('nitro-ui-runtime', frameworkDirectory)
   const properties = [
@@ -164,5 +175,4 @@ ${registrations.join('\n')}
 void nitroUIRegisterAppNatives();
 `.trim()
   await writeChanged(headerPath, `${header}\n`)
-  return packagesMoved
 }

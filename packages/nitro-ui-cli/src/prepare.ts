@@ -44,21 +44,16 @@ export async function prepare(root: string, clean: boolean): Promise<void> {
     await writeChanged(configurationPath, `${configuration}\n`)
   }
   const android = resolve(root, config.android.project)
-  let androidPackagesMoved = false
-  if (await directoryExists(android)) androidPackagesMoved = await prepareAndroid(root, frameworkDirectory, modules, provider)
+  if (await directoryExists(android)) await prepareAndroid(root, frameworkDirectory, modules, provider)
   const status = await upgradeStatus(root)
   const statusPath = join(root, '.nitro/upgrade.json')
   const contents = JSON.stringify(status, undefined, 2)
   await writeChanged(statusPath, `${contents}\n`)
   if (clean) {
     const buildDirectory = join(root, '.nitro/build')
-    await rm(buildDirectory, { recursive: true, force: true })
-  }
-  // An SDK upgrade can move every runtime source directory, for example to a new versioned folder in Bun's
-  // isolated installs. Kotlin's incremental build then drops classes, so the runtime library rebuilds from scratch.
-  if (clean || androidPackagesMoved) {
     const androidBuild = join(root, '.nitro/android/runtime-build')
     const androidCxx = join(root, '.nitro/android/cxx')
+    await rm(buildDirectory, { recursive: true, force: true })
     await rm(androidBuild, { recursive: true, force: true })
     await rm(androidCxx, { recursive: true, force: true })
   }
