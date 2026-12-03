@@ -1,6 +1,7 @@
+import { readFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { z } from 'zod'
-import { writeChanged } from './files'
+import { isMissingFile, writeChanged } from './files'
 import { nativePackages } from './nativePackages'
 import type { NativeModule } from './nativeModules'
 import { packageDirectory, readPackageManifest } from './packageDirectory'
@@ -13,6 +14,26 @@ const modulePackageSchema = z.object({
   }).optional(),
 })
 
+const previousMetadataSchema = z.object({ packages: z.record(z.string(), z.string()) })
+
+async function readPreviousPackages(path: string): Promise<Record<string, string> | undefined> {
+  let contents: string
+  try {
+    contents = await readFile(path, 'utf8')
+  } catch (error) {
+    if (isMissingFile(error)) return undefined
+    throw error
+  }
+  const parsed = previousMetadataSchema.safeParse(JSON.parse(contents))
+  return parsed.success ? parsed.data.packages : undefined
+}
+
+function samePackages(previous: Record<string, string>, next: Record<string, string>): boolean {
+  const names = Object.keys(next)
+  if (Object.keys(previous).length !== names.length) return false
+  return names.every((name) => previous[name] === next[name])
+}
+
 function cmakeString(value: string): string {
   const slashes = value.replaceAll('\\', '/')
   const quotes = slashes.replaceAll('"', '\\"')
@@ -20,7 +41,8 @@ function cmakeString(value: string): string {
   return dollars.replaceAll(';', '\\;')
 }
 
-export async function prepareAndroid(root: string, frameworkDirectory: string, modules: NativeModule[], layoutProvider: string): Promise<void> {
+/** Prepares the Android runtime build. Returns whether a framework package moved since the last preparation. */
+export async function prepareAndroid(root: string, frameworkDirectory: string, modules: NativeModule[], layoutProvider: string): Promise<boolean> {
   const { hermescPath, shermesPath } = await import('nitro-hermes')
   const directory = join(root, '.nitro/android')
   const packages: Record<string, string> = {}
@@ -75,6 +97,8 @@ export async function prepareAndroid(root: string, frameworkDirectory: string, m
   }
   const serialized = JSON.stringify(metadata, undefined, 2)
   const metadataPath = join(directory, 'packages.json')
+  const previousPackages = await readPreviousPackages(metadataPath)
+  const packagesMoved = previousPackages !== undefined && samePackages(previousPackages, packages) === false
   await writeChanged(metadataPath, `${serialized}\n`)
   const runtime = packageDirectory('nitro-ui-runtime', frameworkDirectory)
   const properties = [
@@ -140,4 +164,5 @@ ${registrations.join('\n')}
 void nitroUIRegisterAppNatives();
 `.trim()
   await writeChanged(headerPath, `${header}\n`)
+  return packagesMoved
 }
