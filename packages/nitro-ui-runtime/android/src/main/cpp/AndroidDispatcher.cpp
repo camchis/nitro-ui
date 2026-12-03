@@ -51,8 +51,12 @@ void AndroidDispatcher::runAsync(std::function<void()>&& function) {
   auto weak = weak_from_this();
   _uiDispatcher->runAsync([weak, task = std::move(function)]() mutable {
     auto dispatcher = weak.lock();
-    if (dispatcher == nullptr || dispatcher->_runtime == nullptr)
+    if (dispatcher == nullptr || dispatcher->_runtime == nullptr) {
+      // The task can own JSI values of the runtime it was queued for, which is gone now. Destroying them would
+      // touch freed memory, so leak the task. This only happens when a runtime is replaced, as on a reload.
+      new std::function<void()>(std::move(task));
       return;
+    }
     if (!dispatcher->_active) {
       dispatcher->_pending.push_back(std::move(task));
       return;
