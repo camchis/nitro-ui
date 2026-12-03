@@ -20,10 +20,19 @@ void NitroUIDispatcher::runSync(std::function<void()>&& function) {
   }
 
   auto dispatcher = shared_from_this();
+  __block auto task = std::move(function);
   __block std::exception_ptr error;
   dispatch_sync(dispatch_get_main_queue(), ^{
+    // Take the task out here, so it's destroyed on the runtime's thread rather than on the caller's.
+    auto local = std::move(task);
+    if (dispatcher->_runtime == nullptr) {
+      // Its JSI values belong to a runtime that is gone. Destroying them would touch freed memory.
+      new std::function<void()>(std::move(local));
+      error = std::make_exception_ptr(std::runtime_error("Cannot enter a JS runtime that has been destroyed."));
+      return;
+    }
     try {
-      dispatcher->withJSEntry(dispatcher->getRuntime(), function);
+      dispatcher->withJSEntry(*dispatcher->_runtime, local);
     } catch (...) {
       error = std::current_exception();
     }
