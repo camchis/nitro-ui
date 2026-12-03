@@ -42,7 +42,7 @@ void NitroUIDispatcher::runAsync(std::function<void()>&& function) {
     auto dispatcher = weakDispatcher.lock();
     if (dispatcher == nullptr || dispatcher->_runtime == nullptr) {
       // The task can own JSI values of the runtime it was queued for, which is gone now. Destroying them would
-      // touch freed memory, so leak the task. This only happens when a runtime is replaced, as on a reload.
+      // touch freed memory, so leak the task. This only happens after a runtime is torn down.
       new std::function<void()>(std::move(task));
       return;
     }
